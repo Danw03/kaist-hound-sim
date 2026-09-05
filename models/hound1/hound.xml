@@ -1,0 +1,144 @@
+<mujoco model="Hound_description">
+  <compiler angle="radian" />
+  <asset>
+    <mesh name="base" file="base.stl" />
+    <mesh name="rear_cam" file="rear_cam.stl" />
+    <mesh name="shoulder" file="shoulder.stl" />
+    <mesh name="thigh" file="thigh.stl" />
+    <mesh name="calf" file="calf.stl" />
+  </asset>
+  <worldbody>
+    <body name="trunk" pos="0 0 0.9">
+      <inertial pos="0.001319 0.000239 0.003879" quat="0.00157792 0.708097 -0.00014364 0.706114" mass="18.4762" diaginertia="0.95809 0.803517 0.217204" />
+      <joint name="floating_base" type="free" />
+      <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.913725 0.913725 0.847059 1" density="0" mesh="base" />
+      <geom size="0.281 0.1255 0.07" type="box" rgba="0.913725 0.913725 0.847059 1" />
+      <body name="rear_cam" pos="-0.4215 0 -0.07">
+        <inertial pos="0.0723526 -1.318e-05 -0.014308" quat="0 0.705361 0 0.708848" mass="0.176" diaginertia="0.000380727 0.00031979 8.26328e-05" />
+        <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.913725 0.913725 0.847059 1" density="0" mesh="rear_cam" />
+        <geom size="0.075 0.04 0.02" pos="0.0745 0 -0.02" type="box" rgba="0.913725 0.913725 0.847059 1" />
+      </body>
+      <body name="RR_shoulder" pos="-0.35147 -0.1 0">
+        <inertial pos="0.00304326 -0.00050825 1.789e-05" quat="0.529891 0.467758 -0.530405 0.468069" mass="3.86934" diaginertia="0.00928864 0.00860741 0.00735208" />
+        <joint name="RR_roll_joint" range="-0.785398 0.785398" actuatorfrcrange="-200 200" axis="1 0 0" />
+        <geom quat="3.26795e-07 0 1 0" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.2 0.2 0.2 1" density="0" mesh="shoulder" />
+        <geom size="0.061 0.0665" pos="0 -0.005 0" quat="0.707107 0.707107 0 0" type="cylinder" rgba="0.2 0.2 0.2 1" />
+        <body name="RR_thigh" pos="0 -0.1135 0">
+          <inertial pos="0 0.0147508 -0.119061" quat="0.998555 0.053735 0 0" mass="1.38776" diaginertia="0.0240133 0.0236542 0.002153" />
+          <joint name="RR_hip_joint" range="-6.28319 6.28319" actuatorfrcrange="-200 200" axis="0 1 0" />
+          <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.2 0.2 0.2 1" density="0" mesh="thigh" />
+          <geom size="0.0425 0.035 0.175" pos="0 0 -0.16395" type="box" rgba="0.2 0.2 0.2 1" />
+          <body name="RR_calf" pos="0 0 -0.3279">
+            <inertial pos="0 0 -0.150922" quat="0.707107 0.000132793 -0.000132793 0.707107" mass="0.824266" diaginertia="0.0187919 0.018676 0.000580827" />
+            <joint name="RR_knee_joint" range="-2.79253 2.79253" actuatorfrcrange="-400 400" axis="0 1 0" />
+            <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.913725 0.913725 0.847059 1" density="0" mesh="calf" />
+            <geom size="0.025 0.1325" pos="0 0 -0.2" type="cylinder" rgba="0.913725 0.913725 0.847059 1" />
+            <body name="RR_foot" pos="0 0 -0.35">
+              <inertial pos="0 0 0" mass="0.001" diaginertia="1e-06 1e-06 1e-06" />
+              <geom size="0.038" />
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="RL_shoulder" pos="-0.35147 0.1 0">
+        <inertial pos="0.00304326 0.00050825 -1.789e-05" quat="0.468069 0.530405 -0.467758 0.529891" mass="3.86934" diaginertia="0.00928864 0.00860741 0.00735208" />
+        <joint name="RL_roll_joint" range="-0.785398 0.785398" actuatorfrcrange="-200 200" axis="1 0 0" />
+        <geom quat="3.26795e-07 0 0 1" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.2 0.2 0.2 1" density="0" mesh="shoulder" />
+        <geom size="0.061 0.0665" pos="0 0.005 0" quat="0.707107 0.707107 0 0" type="cylinder" rgba="0.2 0.2 0.2 1" />
+        <body name="RL_thigh" pos="0 0.1135 0">
+          <inertial pos="0 -0.0147508 -0.119061" quat="0.998555 -0.053735 0 0" mass="1.38776" diaginertia="0.0240133 0.0236542 0.002153" />
+          <joint name="RL_hip_joint" range="-6.28319 6.28319" actuatorfrcrange="-200 200" axis="0 1 0" />
+          <geom pos="0 0 0" quat="3.26795e-07 0 0 1" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.2 0.2 0.2 1" density="0" mesh="thigh" />
+          <geom size="0.0425 0.035 0.175" pos="0 0 -0.16395" type="box" rgba="0.2 0.2 0.2 1" />
+          <body name="RL_calf" pos="0 0 -0.3279">
+            <inertial pos="0 0 -0.150922" quat="0.707107 -0.000132793 0.000132793 0.707107" mass="0.824266" diaginertia="0.0187919 0.018676 0.000580827" />
+            <joint name="RL_knee_joint" range="-2.79253 2.79253" actuatorfrcrange="-400 400" axis="0 1 0" />
+            <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.913725 0.913725 0.847059 1" density="0" mesh="calf" />
+            <geom size="0.025 0.1325" pos="0 0 -0.2" type="cylinder" rgba="0.913725 0.913725 0.847059 1" />
+            <body name="RL_foot" pos="0 0 -0.35">
+              <inertial pos="0 0 0" mass="0.001" diaginertia="1e-06 1e-06 1e-06" />
+              <geom size="0.038" />
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="FR_shoulder" pos="0.35147 -0.1 0">
+        <inertial pos="-0.00304326 -0.00050825 -1.789e-05" quat="0.467758 0.529891 -0.468069 0.530405" mass="3.86934" diaginertia="0.00928864 0.00860741 0.00735208" />
+        <joint name="FR_roll_joint" range="-0.785398 0.785398" actuatorfrcrange="-200 200" axis="1 0 0" />
+        <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.2 0.2 0.2 1" density="0" mesh="shoulder" />
+        <geom size="0.061 0.0665" pos="0 -0.005 0" quat="0.707107 0.707107 0 0" type="cylinder" rgba="0.2 0.2 0.2 1" />
+        <body name="FR_thigh" pos="0 -0.1135 0">
+          <inertial pos="0 0.0147508 -0.119061" quat="0.998555 0.053735 0 0" mass="1.38776" diaginertia="0.0240133 0.0236542 0.002153" />
+          <joint name="FR_hip_joint" range="-6.28319 6.28319" actuatorfrcrange="-200 200" axis="0 1 0" />
+          <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.2 0.2 0.2 1" density="0" mesh="thigh" />
+          <geom size="0.0425 0.035 0.175" pos="0 0 -0.16395" type="box" rgba="0.2 0.2 0.2 1" />
+          <body name="FR_calf" pos="0 0 -0.3279">
+            <inertial pos="0 0 -0.150922" quat="0.707107 0.000132793 -0.000132793 0.707107" mass="0.824266" diaginertia="0.0187919 0.018676 0.000580827" />
+            <joint name="FR_knee_joint" range="-2.79253 2.79253" actuatorfrcrange="-400 400" axis="0 1 0" />
+            <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.913725 0.913725 0.847059 1" density="0" mesh="calf" />
+            <geom size="0.025 0.1325" pos="0 0 -0.2" type="cylinder" rgba="0.913725 0.913725 0.847059 1" />
+            <body name="FR_foot" pos="0 0 -0.35">
+              <inertial pos="0 0 0" mass="0.001" diaginertia="1e-06 1e-06 1e-06" />
+              <geom size="0.038" />
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="FL_shoulder" pos="0.35147 0.1 0">
+        <inertial pos="-0.00304326 0.00050825 1.789e-05" quat="0.530405 0.468069 -0.529891 0.467758" mass="3.86934" diaginertia="0.00928864 0.00860741 0.00735208" />
+        <joint name="FL_roll_joint" range="-0.785398 0.785398" actuatorfrcrange="-200 200" axis="1 0 0" />
+        <geom quat="3.26795e-07 1 0 0" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.2 0.2 0.2 1" density="0" mesh="shoulder" />
+        <geom size="0.061 0.0665" pos="0 0.005 0" quat="0.707107 0.707107 0 0" type="cylinder" rgba="0.2 0.2 0.2 1" />
+        <body name="FL_thigh" pos="0 0.1135 0">
+          <inertial pos="0 -0.0147508 -0.119061" quat="0.998555 -0.053735 0 0" mass="1.38776" diaginertia="0.0240133 0.0236542 0.002153" />
+          <joint name="FL_hip_joint" range="-6.28319 6.28319" actuatorfrcrange="-200 200" axis="0 1 0" />
+          <geom pos="0 0 0" quat="3.26795e-07 0 0 1" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.2 0.2 0.2 1" density="0" mesh="thigh" />
+          <geom size="0.0425 0.035 0.175" pos="0 0 -0.16395" type="box" rgba="0.2 0.2 0.2 1" />
+          <body name="FL_calf" pos="0 0 -0.3279">
+            <inertial pos="0 0 -0.150922" quat="0.707107 -0.000132793 0.000132793 0.707107" mass="0.824266" diaginertia="0.0187919 0.018676 0.000580827" />
+            <joint name="FL_knee_joint" range="-2.79253 2.79253" actuatorfrcrange="-400 400" axis="0 1 0" />
+            <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.913725 0.913725 0.847059 1" density="0" mesh="calf" />
+            <geom size="0.025 0.1325" pos="0 0 -0.2" type="cylinder" rgba="0.913725 0.913725 0.847059 1" />
+            <body name="FL_foot" pos="0 0 -0.35">
+              <inertial pos="0 0 0" mass="0.001" diaginertia="1e-06 1e-06 1e-06" />
+              <geom size="0.038" />
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <!-- Front Left -->
+    <motor name="FL_roll_motor" joint="FL_roll_joint"
+           gear="1" ctrllimited="true" ctrlrange="-200 200"/>
+    <motor name="FL_hip_motor" joint="FL_hip_joint"
+           gear="1" ctrllimited="true" ctrlrange="-200 200"/>
+    <motor name="FL_knee_motor" joint="FL_knee_joint"
+           gear="1" ctrllimited="true" ctrlrange="-400 400"/>
+
+    <!-- Front Right -->
+    <motor name="FR_roll_motor" joint="FR_roll_joint"
+           gear="1" ctrllimited="true" ctrlrange="-200 200"/>
+    <motor name="FR_hip_motor" joint="FR_hip_joint"
+           gear="1" ctrllimited="true" ctrlrange="-200 200"/>
+    <motor name="FR_knee_motor" joint="FR_knee_joint"
+           gear="1" ctrllimited="true" ctrlrange="-400 400"/>
+
+    <!-- Rear Left -->
+    <motor name="RL_roll_motor" joint="RL_roll_joint"
+           gear="1" ctrllimited="true" ctrlrange="-200 200"/>
+    <motor name="RL_hip_motor" joint="RL_hip_joint"
+           gear="1" ctrllimited="true" ctrlrange="-200 200"/>
+    <motor name="RL_knee_motor" joint="RL_knee_joint"
+           gear="1" ctrllimited="true" ctrlrange="-400 400"/>
+
+    <!-- Rear Right -->
+    <motor name="RR_roll_motor" joint="RR_roll_joint"
+           gear="1" ctrllimited="true" ctrlrange="-200 200"/>
+    <motor name="RR_hip_motor" joint="RR_hip_joint"
+           gear="1" ctrllimited="true" ctrlrange="-200 200"/>
+    <motor name="RR_knee_motor" joint="RR_knee_joint"
+           gear="1" ctrllimited="true" ctrlrange="-400 400"/>
+  </actuator>
+</mujoco>

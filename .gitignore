@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+venv/
+
+# vscode
+.vscode/
+
+# 개인 개발 환경
+.vscode/
+.env
+.env.*
+!.env.example
+
+# 시뮬레이션 결과
+/results/*
+!/results/.gitkeep
+*.log
+MUJOCO_LOG.TXT

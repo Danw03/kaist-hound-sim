@@ -1,0 +1,27 @@
+<mujoco model="hound_world">
+  <!-- Robot paths are relative to this world XML. -->
+  <include file="../models/hound1/hound.xml"/>
+  <compiler angle="radian" meshdir="../models/hound1"/>
+
+  <!-- Timestep and gravity are configured by the Python runner. -->
+  <option integrator="implicitfast"/>
+
+  <statistic center="0 0 0.4" extent="2"/>
+
+  <visual>
+    <global azimuth="135" elevation="-20"/>
+  </visual>
+
+  <worldbody>
+    <light name="sun" pos="0 -3 4" dir="0 1 -1"/>
+
+    <geom
+      name="floor"
+      type="plane"
+      size="5 5 0.1"
+      rgba="0.25 0.30 0.35 1"
+      friction="0.8 0.005 0.0001"
+      condim="3"
+    />
+  </worldbody>
+</mujoco>
