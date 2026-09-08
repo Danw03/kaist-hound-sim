@@ -5,6 +5,8 @@ from utils.rotation import rotation_to_rpy
 
 
 class StateEstimator:
+    """Use the trunk COM as the position of the MPC's single rigid body."""
+
     def __init__(self, model):
         self.model = model
         
@@ -30,26 +32,14 @@ class StateEstimator:
             model.body("RR_foot").id,
         ]
         
-        self.mass = float(model.body_subtreemass[self.base_id])
-        self.com_offset_body = None
-
-    def reset(self, data):
-        rotation = data.xmat[self.base_id].reshape(3, 3)
-        trunk_position = data.xpos[self.base_id]
-        whole_body_com = data.subtree_com[self.base_id]
-
-        self.com_offset_body = (rotation.T @ (whole_body_com - trunk_position)).copy()
+        self.mass = float(model.body_mass[self.base_id])
 
     def update(self, data):
-        if self.com_offset_body is None:
-            raise RuntimeError("Call StateEstimator.reset() before update().")
-
         rotation = data.xmat[self.base_id].reshape(3, 3).copy()
         rpy = rotation_to_rpy(rotation)
 
         trunk_position = data.xpos[self.base_id].copy()
-        com_offset_world = rotation @ self.com_offset_body
-        srb_position = trunk_position + com_offset_world
+        trunk_com_position = data.xipos[self.base_id].copy()
 
         body_velocity = np.zeros(6)
         mujoco.mj_objectVelocity(
@@ -63,11 +53,6 @@ class StateEstimator:
 
         angular_velocity = body_velocity[0:3].copy()
         trunk_com_velocity = body_velocity[3:6].copy()
-        trunk_com_to_srb = srb_position - data.xipos[self.base_id]
-        srb_velocity = (
-            trunk_com_velocity
-            + np.cross(angular_velocity, trunk_com_to_srb)
-        )
 
         foot_positions = np.zeros((4, 3))
         foot_jacobians = np.zeros((4, 3, 3))
@@ -90,9 +75,9 @@ class StateEstimator:
             "time": float(data.time),
             "rpy": rpy,
             "rotation": rotation,
-            "position": srb_position,
+            "position": trunk_com_position,
             "angular_velocity": angular_velocity,
-            "linear_velocity": srb_velocity,
+            "linear_velocity": trunk_com_velocity,
             "q": data.qpos[self.qpos_ids].copy(),
             "dq": data.qvel[self.qvel_ids].copy(),
             "trunk_position": trunk_position,

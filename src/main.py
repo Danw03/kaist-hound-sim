@@ -21,6 +21,8 @@ def main():
         mpc_config = yaml.safe_load(file)
     with (config_dir / "gait.yaml").open("r", encoding="utf-8") as file:
         gait_config = yaml.safe_load(file)
+    with (config_dir / "robot.yaml").open("r", encoding="utf-8") as file:
+        robot_config = yaml.safe_load(file)
 
     world_path = project_dir / sim_config["world"]
 
@@ -34,17 +36,18 @@ def main():
     ])
 
     sim.reset(
-        base_position=[0.0, 0.0, 0.58],
+        base_position=[0.0, 0.0, 0.583879],
         base_quaternion=[1.0, 0.0, 0.0, 0.0],
         joint_angles=joint_angles,
     )
 
+    gravity = float(sim_config["gravity"][2])
+
     state_estimator = StateEstimator(sim.model)
-    state_estimator.reset(sim.data)
     leg_controller = LegController()
-    reference_generator = ReferenceGenerator(mpc_config, gait_config, sim.model.opt.gravity[2])
+    reference_generator = ReferenceGenerator(mpc_config, gait_config, gravity)
     gait_scheduler = GaitScheduler(mpc_config, gait_config)
-    mpc_controller = ConvexMPCController(sim.model, mpc_config)
+    mpc_controller = ConvexMPCController(mpc_config, robot_config, gravity)
 
     mpc_steps = round(mpc_config["control_dt"] / sim_config["timestep"])
     contact_sequence = gait_scheduler.get_contact(sim.data.time)
@@ -59,25 +62,18 @@ def main():
 
             if step_count == 0:
                 print("Initial RPY:", state["rpy"])
-                print("Initial SRB position:", state["position"])
+                print("Initial trunk COM position:", state["position"])
                 print("Joint angles:", state["q"])
             
             if step_count % mpc_steps == 0:
                 Xref = reference_generator.generate_reference(state)
                 contact_sequence = gait_scheduler.get_contact(state["time"])
-                forces_world = mpc_controller.compute_forces(
-                    state,
-                    Xref,
-                    contact_sequence,
-                )
+                forces_world = mpc_controller.compute_forces(state, Xref, contact_sequence)
+                print(forces_world)
 
             current_contact = contact_sequence[:, 0]
             
-            tau = leg_controller.compute_torque(
-                state,
-                current_contact,
-                forces_world,
-            )
+            tau = leg_controller.compute_torque(state, current_contact,forces_world)
 
             sim.step(tau)
             sim.render()

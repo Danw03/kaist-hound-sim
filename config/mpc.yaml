@@ -20,11 +20,6 @@ state_weights:
 
 force_weight: 1.0e-6
 
-# HOUND 1 nominal-standing whole-body inertia in the trunk frame [kg*m^2]
-body_inertia:
-  - [1.352467, 0.001342, -0.150697]
-  - [0.001342, 4.510338, 0.000114]
-  - [-0.150697, 0.000114, 4.637901]
 
 # Contact force constraints
 friction_coefficient: 0.6

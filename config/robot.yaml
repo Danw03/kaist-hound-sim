@@ -1,0 +1,10 @@
+# Trunk SRB parameters used by the controller.
+# Mass [kg]
+mass: 18.4762
+
+# Inertia about the trunk COM, expressed in trunk coordinates [kg*m^2].
+# Enter the full symmetric tensor, not the principal moments.
+body_inertia:
+  - [0.217213304, 0.001430001, 0.002076644]
+  - [0.001430001, 0.803514150, 0.000308998]
+  - [0.002076644, 0.000308998, 0.958083545]

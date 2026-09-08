@@ -6,27 +6,21 @@ from control.mpc_controller import MPCController
 
 
 class ConvexMPCController(MPCController):
-    def __init__(self, model, mpc):
-        self.model = model
-
+    def __init__(self, mpc, robot, gravity):
         self.k = int(mpc["k"])
         self.control_dt = float(mpc["control_dt"])
 
-        self.state_weights = np.asarray(
-            mpc["state_weights"], dtype=float
-        ).reshape(13)
+        self.state_weights = np.asarray(mpc["state_weights"], dtype=float).reshape(13)
         self.force_weight = float(mpc["force_weight"])
 
-        self.body_inertia = np.asarray(
-            mpc["body_inertia"], dtype=float
-        ).reshape(3, 3)
         self.mu = float(mpc["friction_coefficient"])
         self.fz_min = float(mpc["min_normal_force"])
         self.fz_max = float(mpc["max_normal_force"])
 
-        base_id = model.body("trunk").id
-        self.mass = float(model.body_subtreemass[base_id])
-        self.gravity = float(model.opt.gravity[2])
+        self.mass = float(robot["mass"])
+        # COM inertia expressed in trunk coordinates.
+        self.body_inertia = np.asarray(robot["body_inertia"], dtype=float).reshape(3, 3).copy()
+        self.gravity = float(gravity)
 
         self.previous_solution = None
         self.status = "not solved"
@@ -36,19 +30,6 @@ class ConvexMPCController(MPCController):
     def compute_forces(self, state, Xref, contact_sequence):
         Xref = np.asarray(Xref, dtype=float)
         contact_sequence = np.asarray(contact_sequence, dtype=int)
-
-        if Xref.shape != (13, self.k):
-            raise ValueError(
-                f"Xref must have shape (13, {self.k}), "
-                f"but got {Xref.shape}."
-            )
-        if contact_sequence.shape != (4, self.k):
-            raise ValueError(
-                f"contact_sequence must have shape (4, {self.k}), "
-                f"but got {contact_sequence.shape}."
-            )
-        if not np.all((contact_sequence == 0) | (contact_sequence == 1)):
-            raise ValueError("contact_sequence must contain only 0 or 1.")
 
         active_contact_count = int(np.count_nonzero(contact_sequence))
         if active_contact_count == 0:
@@ -61,22 +42,12 @@ class ConvexMPCController(MPCController):
         Xc = self.get_current_state(state)
         lever_arms = self.get_lever_arms(state, Xref)
 
-        H, g = self.get_qp(
-            Xc,
-            Xref,
-            lever_arms,
-            contact_sequence,
-        )
-        A_ineq, b_ineq, lb, ub = self.get_constraints(
-            contact_sequence
-        )
+        H, g = self.get_qp(Xc,Xref,lever_arms,contact_sequence)
+        A_ineq, b_ineq, lb, ub = self.get_constraints(contact_sequence)
 
         Uopt = self.solve(H, g, A_ineq, b_ineq, lb, ub)
 
-        return self.expand_current_forces(
-            Uopt,
-            contact_sequence[:, 0],
-        )
+        return self.expand_current_forces(Uopt,contact_sequence[:, 0])
 
     def get_current_state(self, state):
         return np.concatenate([
@@ -88,7 +59,7 @@ class ConvexMPCController(MPCController):
         ])
 
     def get_lever_arms(self, state, Xref):
-        """Return foot contact positions relative to the reference COM."""
+        """Return foot contact positions relative to the reference trunk COM."""
         foot_positions_world = np.asarray(
             state["foot_positions_world"], dtype=float
         ).copy()
@@ -282,6 +253,7 @@ class ConvexMPCController(MPCController):
         self.status = result.info.status
         self.objective = float(result.info.obj_val)
         self.solve_time = float(result.info.run_time)
+        print(self.solve_time)
 
         if result.info.status_val not in (1, 2):
             raise RuntimeError(
