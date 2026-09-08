@@ -6,14 +6,20 @@ import yaml
 from control.leg_controller import LegController
 from estimation.state_estimator import StateEstimator
 from simulation.mujoco_sim import MujocoSim
+from planning.gait_scheduler import GaitScheduler
+from planning.reference_generator import ReferenceGenerator
 
 
 def main():
     project_dir = Path(__file__).resolve().parents[1]
+    config_dir = project_dir / "config"
 
-    config_path = project_dir / "config" / "simulation.yaml"
-    with config_path.open("r", encoding="utf-8") as file:
+    with (config_dir / "simulation.yaml").open("r", encoding="utf-8") as file:
         sim_config = yaml.safe_load(file)
+    with (config_dir / "mpc.yaml").open("r", encoding="utf-8") as file:
+        mpc_config = yaml.safe_load(file)
+    with (config_dir / "gait.yaml").open("r", encoding="utf-8") as file:
+        gait_config = yaml.safe_load(file)
 
     world_path = project_dir / sim_config["world"]
 
@@ -35,16 +41,11 @@ def main():
     state_estimator = StateEstimator(sim.model)
     state_estimator.reset(sim.data)
     leg_controller = LegController()
+    reference_generator = ReferenceGenerator(mpc_config, gait_config, sim.model.opt.gravity[2])
+    gait_scheduler = GaitScheduler(mpc_config, gait_config)
 
-    # ConvexMPC를 연결하기 전 standing 테스트용 입력
-    contact = np.ones(4, dtype=bool)
-    Uopt = np.zeros((4, 3))
-    Uopt[:, 2] = (
-            95.94,   # FL
-            95.84,   # FR
-            114.99,  # RL
-            114.89,  # RR
-    )
+    mpc_steps = round(mpc_config["control_dt"] / sim_config["timestep"])
+    contact_sequence = gait_scheduler.get_contact(sim.data.time)
 
     sim.open_viewer()
     step_count = 0
@@ -59,12 +60,15 @@ def main():
                 print("Initial SRB position:", state["position"])
                 print("Joint angles:", state["q"])
             
-            if step_count % 25 == 0:
-                pass
+            if step_count % mpc_steps == 0:
+                Xref = reference_generator.generate_reference(state)
+                contact_sequence = gait_scheduler.get_contact(state["time"])
+
+            current_contact = contact_sequence[:, 0]
             
             tau = leg_controller.compute_torque(
                 state,
-                contact,
+                current_contact,
                 Uopt,
             )
 
