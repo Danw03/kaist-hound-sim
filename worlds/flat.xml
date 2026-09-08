@@ -20,7 +20,7 @@
       type="plane"
       size="5 5 0.1"
       rgba="0.25 0.30 0.35 1"
-      friction="0.99 0.005 0.0001"
+      friction="0.80 0.005 0.0001"
       condim="3"
     />
   </worldbody>
