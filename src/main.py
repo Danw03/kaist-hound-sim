@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from control.convexMPC.controller import ConvexMPCController
 from control.leg_controller import LegController
 from estimation.state_estimator import StateEstimator
 from simulation.mujoco_sim import MujocoSim
@@ -43,6 +44,7 @@ def main():
     leg_controller = LegController()
     reference_generator = ReferenceGenerator(mpc_config, gait_config, sim.model.opt.gravity[2])
     gait_scheduler = GaitScheduler(mpc_config, gait_config)
+    mpc_controller = ConvexMPCController(sim.model, mpc_config)
 
     mpc_steps = round(mpc_config["control_dt"] / sim_config["timestep"])
     contact_sequence = gait_scheduler.get_contact(sim.data.time)
@@ -63,13 +65,18 @@ def main():
             if step_count % mpc_steps == 0:
                 Xref = reference_generator.generate_reference(state)
                 contact_sequence = gait_scheduler.get_contact(state["time"])
+                forces_world = mpc_controller.compute_forces(
+                    state,
+                    Xref,
+                    contact_sequence,
+                )
 
             current_contact = contact_sequence[:, 0]
             
             tau = leg_controller.compute_torque(
                 state,
                 current_contact,
-                Uopt,
+                forces_world,
             )
 
             sim.step(tau)
