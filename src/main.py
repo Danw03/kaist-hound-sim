@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from control.leg_controller import LegController
 from estimation.state_estimator import StateEstimator
 from simulation.mujoco_sim import MujocoSim
 
@@ -33,6 +34,17 @@ def main():
 
     state_estimator = StateEstimator(sim.model)
     state_estimator.reset(sim.data)
+    leg_controller = LegController()
+
+    # ConvexMPC를 연결하기 전 standing 테스트용 입력
+    contact = np.ones(4, dtype=bool)
+    forces_world = np.zeros((4, 3))
+    forces_world[:, 2] = (
+            95.94,   # FL
+            95.84,   # FR
+            114.99,  # RL
+            114.89,  # RR
+    )
 
     sim.open_viewer()
     step_count = 0
@@ -50,7 +62,11 @@ def main():
             if step_count % 25 == 0:
                 pass
             
-            tau = np.zeros((4, 3))
+            tau = leg_controller.compute_torque(
+                state,
+                contact,
+                forces_world,
+            )
 
             sim.step(tau)
             sim.render()
