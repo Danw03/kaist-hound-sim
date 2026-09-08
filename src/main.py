@@ -38,8 +38,8 @@ def main():
 
     # ConvexMPC를 연결하기 전 standing 테스트용 입력
     contact = np.ones(4, dtype=bool)
-    forces_world = np.zeros((4, 3))
-    forces_world[:, 2] = (
+    Uopt = np.zeros((4, 3))
+    Uopt[:, 2] = (
             95.94,   # FL
             95.84,   # FR
             114.99,  # RL
@@ -65,7 +65,7 @@ def main():
             tau = leg_controller.compute_torque(
                 state,
                 contact,
-                forces_world,
+                Uopt,
             )
 
             sim.step(tau)

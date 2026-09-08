@@ -27,6 +27,8 @@ class MujocoSim:
         self.torque_limits = self.model.actuator_ctrlrange[self.actuator_ids]
 
         self.viewer = None
+        self._camera_target_id = self.model.body("trunk").id
+        self._camera_lookat_z = None
 
         self._step_prepared = False
 
@@ -76,6 +78,21 @@ class MujocoSim:
         self.viewer = mujoco.viewer.launch_passive(
             self.model, self.data
         )
+        
+        self._camera_lookat_z = float(
+            self.data.xpos[self._camera_target_id, 2]
+        )
+
+        with self.viewer.lock():
+            self.viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+            self.viewer.cam.lookat[:] = [
+                self.data.xpos[self._camera_target_id, 0],
+                self.data.xpos[self._camera_target_id, 1],
+                self._camera_lookat_z,
+            ]
+            self.viewer.cam.distance = 2.5
+            self.viewer.cam.azimuth = 135.0
+            self.viewer.cam.elevation = -20.0
 
         self._step_prepared = False
 
@@ -89,6 +106,15 @@ class MujocoSim:
     def render(self):
         if self.viewer is None or self.data.time < self._next_render:
             return
+
+        with self.viewer.lock():
+            self.viewer.cam.lookat[0] = self.data.xpos[
+                self._camera_target_id, 0
+            ]
+            self.viewer.cam.lookat[1] = self.data.xpos[
+                self._camera_target_id, 1
+            ]
+            self.viewer.cam.lookat[2] = self._camera_lookat_z
 
         self.viewer.sync()
         
