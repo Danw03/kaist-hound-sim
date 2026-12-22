@@ -1,3 +1,21 @@
 world: worlds/flat.xml
-timestep: 0.0001
+duration: 10.0  # Total simulated time [s]. Override with --duration.
+timestep: 0.001
 gravity: [0.0, 0.0, -9.81]
+
+# Initial MuJoCo viewer settings. Press the indicated key to toggle at runtime.
+viewer:
+  contact_forces: true        # F
+  perturb_forces: true        # B
+  contact_points: false       # C
+  split_contact_forces: false # P, normal and tangential components
+
+results:
+  directory: results/convex_mpc
+  show_plots: false  # --headless saves PNG files without opening windows.
+
+# World-frame force [N] applied at this offset [m] from the whole-body COM.
+disturbance:
+  time: [2.0, 2.2]
+  force: [0.0, 0.0, 0.0]
+  offset: [0.0, 0.0, 0.0]

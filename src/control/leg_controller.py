@@ -1,43 +1,42 @@
 import numpy as np
 
 from control.stance_leg_controller import StanceLegController
+from control.swing_leg_controller import SwingLegController
 
 
 class LegController:
-    """Apply foot PD to four legs in FL, FR, RL, RR order."""
+    """Dispatch the first MPC interval to the four torque-controlled legs."""
 
-    def __init__(self, config):
-        self.stance_controller = StanceLegController(config["stance_controller"])
+    def __init__(self, robot, gait, control_dt, foot_radii):
+        self.stance = StanceLegController(robot["stance_controller"])
+        self.swing = SwingLegController(robot["swing_controller"], gait["swing_height"])
+        self.dt = control_dt
+        self.foot_radii = foot_radii
+        self.contact = np.ones(4, dtype=bool)
+        self.forces = np.zeros((4, 3))
 
-    def compute_torque(
-        self, state, desired_foot_positions_world, desired_foot_velocities_world=None
-    ):
-        """Return (4, 3) torques; targets must be supplied explicitly.
+    def update_plan(self, state, contact, reference, lever_arms, forces):
+        contact = np.asarray(contact, dtype=bool)
+        for leg in np.flatnonzero(~contact[:, 0]):
+            # get_R places the foot at the end of the last swing interval.
+            touchdown = np.flatnonzero(contact[leg])[0]
+            goal = reference[3:6, touchdown - 1] + lever_arms[touchdown - 1, leg]
+            goal[2] += self.foot_radii[leg]
+            if self.contact[leg]:
+                self.swing.begin(state, leg, touchdown * self.dt, goal[2])
+            self.swing.target[leg] = goal
+        self.contact = contact[:, 0].copy()
+        self.forces = forces
 
-        State foot positions/velocities are (4, 3), world-frame. Each (3, 3)
-        foot Jacobian maps that leg's [roll, hip, knee] rates to world velocity.
-        """
-        positions = np.asarray(state["foot_positions_world"], dtype=float)
-        velocities = np.asarray(state["foot_velocities_world"], dtype=float)
-        jacobians = np.asarray(state["foot_jacobians_world"], dtype=float)
-        desired_positions = np.asarray(desired_foot_positions_world, dtype=float)
-        desired_velocities = (
-            np.zeros((4, 3)) if desired_foot_velocities_world is None
-            else np.asarray(desired_foot_velocities_world, dtype=float)
-        )
-        if jacobians.shape != (4, 3, 3) or any(
-            value.shape != (4, 3)
-            for value in (positions, velocities, desired_positions, desired_velocities)
-        ):
-            raise ValueError("Expected (4, 3) foot arrays and (4, 3, 3) Jacobians.")
-
-        return np.stack([
-            self.stance_controller.compute_torque(
-                foot_jacobian_world=jacobians[leg],
-                foot_position_world=positions[leg],
-                foot_velocity_world=velocities[leg],
-                desired_foot_position_world=desired_positions[leg],
-                desired_foot_velocity_world=desired_velocities[leg],
-            )
-            for leg in range(4)
-        ])
+    def compute_torque(self, state):
+        tau = np.empty((4, 3))
+        # On early touchdown, stop tracking the descending trajectory. The
+        # current plan keeps that leg unloaded until its scheduled stance.
+        descending = state["time"] - self.swing.liftoff >= self.swing.duration / 2
+        support = self.contact | (descending & state["foot_contacts"])
+        for leg in range(4):
+            if support[leg]:
+                tau[leg] = self.stance.compute_torque(state, leg, self.forces[leg])
+            else:
+                tau[leg] = self.swing.compute_torque(state, leg)
+        return tau

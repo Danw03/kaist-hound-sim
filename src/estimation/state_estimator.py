@@ -32,9 +32,58 @@ class StateEstimator:
             model.body("RR_foot").id,
         ]
         
-        self.mass = float(model.body_mass[self.base_id])
+        self.mass = float(model.body_subtreemass[self.base_id])
+        self.floor_id = model.geom("floor").id
+        self.ground_z = float(model.geom_pos[self.floor_id, 2])
+        self.foot_geoms = model.body_geomadr[self.foot_ids]
+        self.foot_radii = model.geom_size[self.foot_geoms, 0]
+        self.leg_for_geom = {geom: leg for leg, geom in enumerate(self.foot_geoms)}
+        self.hip_ids = [model.body(f"{leg}_thigh").id for leg in ("FL", "FR", "RL", "RR")]
+        self.inverse_inertia = None
+        self.mass_matrix = np.empty((model.nv, model.nv))
+
+    def calibrate(self, data):
+        """Freeze the composite inertia about whole-body COM in trunk axes at reset."""
+        com = data.subtree_com[self.base_id]
+        rotation = data.xmat[self.base_id].reshape(3, 3)
+        inertia = np.zeros((3, 3))
+        for body in np.flatnonzero(self.model.body_rootid == self.base_id):
+            axes = data.ximat[body].reshape(3, 3)
+            offset = data.xipos[body] - com
+            inertia += axes @ np.diag(self.model.body_inertia[body]) @ axes.T
+            inertia += self.model.body_mass[body] * (
+                np.dot(offset, offset) * np.eye(3) - np.outer(offset, offset)
+            )
+        body_inertia = rotation.T @ inertia @ rotation
+        self.inverse_inertia = np.linalg.inv(body_inertia)
+        return {
+            "mass": self.mass,
+            "body_inertia": body_inertia,
+            "hip_offsets": (data.xpos[self.hip_ids] - com) @ rotation,
+        }
+
+    def floor_contacts(self, data):
+        for index, contact in enumerate(data.contact):
+            if contact.efc_address < 0 or self.floor_id not in contact.geom:
+                continue
+            foot = contact.geom2 if contact.geom1 == self.floor_id else contact.geom1
+            if foot in self.leg_for_geom:
+                yield self.leg_for_geom[foot], index
+
+    def measured_forces(self, data):
+        """Call after mj_step2, when the contact forces have been resolved."""
+        forces = np.zeros((4, 3))
+        wrench = np.empty(6)
+        for leg, index in self.floor_contacts(data):
+            mujoco.mj_contactForce(self.model, data, index, wrench)
+            contact = data.contact[index]
+            sign = 1 if contact.geom1 == self.floor_id else -1
+            forces[leg] += sign * contact.frame.reshape(3, 3).T @ wrench[:3]
+        return forces
 
     def update(self, data):
+        if self.inverse_inertia is None:
+            self.calibrate(data)
         rotation = data.xmat[self.base_id].reshape(3, 3).copy()
         rpy = rotation_to_rpy(rotation)
 
@@ -47,6 +96,11 @@ class StateEstimator:
         # MuJoCo does not necessarily calculate this unless requested
         mujoco.mj_subtreeVel(self.model, data)
         whole_body_com_velocity = data.subtree_linvel[self.base_id].copy()
+        # The SRB represents the angular momentum of the trunk AND the legs.
+        momentum = data.subtree_angmom[self.base_id]
+        angular_velocity = rotation @ self.inverse_inertia @ rotation.T @ momentum
+        mujoco.mj_fullM(self.model, data, self.mass_matrix)
+        leg_inertia = self.mass_matrix[self.qvel_ids[:, :, None], self.qvel_ids[:, None, :]]
 
         body_velocity = np.zeros(6)
         mujoco.mj_objectVelocity(
@@ -58,40 +112,28 @@ class StateEstimator:
             0,
         )
 
-        angular_velocity = body_velocity[0:3].copy()
         trunk_com_velocity = body_velocity[3:6].copy()
 
-        foot_positions = np.zeros((4, 3))
+        foot_positions = data.xpos[self.foot_ids].copy()
+        contact_points = foot_positions.copy()
+        contact_points[:, 2] = self.ground_z
+        contacts = np.zeros(4, dtype=bool)
+        for leg, index in self.floor_contacts(data):
+            contacts[leg] = True
+            contact_points[leg] = data.contact[index].pos
+
         foot_velocities = np.zeros((4, 3))
         foot_jacobians = np.zeros((4, 3, 3))
+        contact_jacobians = np.zeros((4, 3, 3))
         jacobian_full = np.zeros((3, self.model.nv))
-        foot_velocity = np.zeros(6)
 
-        for leg in range(4):
-            foot_id = self.foot_ids[leg]
-            foot_positions[leg] = data.xpos[foot_id]
-
-            # mj_objectVelocity returns [angular, linear] velocity.
-            # The last argument 0 requests world-coordinate components.
-            foot_velocity.fill(0.0)
-            mujoco.mj_objectVelocity(
-                self.model,
-                data,
-                mujoco.mjtObj.mjOBJ_BODY,
-                foot_id,
-                foot_velocity,
-                0,
-            )
-            foot_velocities[leg] = foot_velocity[3:6]
-
-            mujoco.mj_jacBody(
-                self.model,
-                data,
-                jacobian_full,
-                None,
-                foot_id,
-            )
+        for leg, foot_id in enumerate(self.foot_ids):
+            # Swing targets the sphere center. Stance applies force at the ground.
+            mujoco.mj_jacBody(self.model, data, jacobian_full, None, foot_id)
+            foot_velocities[leg] = jacobian_full @ data.qvel
             foot_jacobians[leg] = jacobian_full[:, self.qvel_ids[leg]]
+            mujoco.mj_jac(self.model, data, jacobian_full, None, contact_points[leg], foot_id)
+            contact_jacobians[leg] = jacobian_full[:, self.qvel_ids[leg]]
 
         return {
             "time": float(data.time),
@@ -103,11 +145,13 @@ class StateEstimator:
             "position": whole_body_com,
             "linear_velocity": whole_body_com_velocity,
 
-            # Keep trunk rotational state
             "angular_velocity": angular_velocity,
+            "trunk_angular_velocity": body_velocity[:3].copy(),
 
             "q": data.qpos[self.qpos_ids].copy(),
             "dq": data.qvel[self.qvel_ids].copy(),
+            "joint_bias": data.qfrc_bias[self.qvel_ids].copy(),
+            "leg_inertia": leg_inertia,
 
             # Debug / other controllers
             "trunk_position": trunk_position,
@@ -118,4 +162,6 @@ class StateEstimator:
             "foot_positions_world": foot_positions,
             "foot_velocities_world": foot_velocities,
             "foot_jacobians_world": foot_jacobians,
+            "contact_jacobians_world": contact_jacobians,
+            "foot_contacts": contacts,
         }

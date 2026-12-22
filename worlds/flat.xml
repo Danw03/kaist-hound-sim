@@ -13,12 +13,12 @@
   </visual>
 
   <worldbody>
-    <light name="sun" pos="0 -3 4" dir="0 1 -1"/>
+    <light name="sun" mode="trackcom" pos="0 -3 4" dir="0 1 -1"/>
 
     <geom
       name="floor"
       type="plane"
-      size="5 5 0.1"
+      size="0 0 0.1"
       rgba="0.25 0.30 0.35 1"
       friction="0.80 0.005 0.0001"
       condim="3"

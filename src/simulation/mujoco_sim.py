@@ -27,10 +27,28 @@ class MujocoSim:
         self.torque_limits = self.model.actuator_ctrlrange[self.actuator_ids]
 
         self.viewer = None
+        self.viewer_options = config["viewer"]
         self._camera_target_id = self.model.body("trunk").id
         self._camera_lookat_z = None
 
         self._step_prepared = False
+
+    def reset_standing(self, joint_angles, estimator):
+        """Set the floating-base height from the lowest point of the four spheres."""
+        self.reset([0, 0, 0.6], [1, 0, 0, 0], np.tile(joint_angles, (4, 1)))
+        soles = self.data.xpos[estimator.foot_ids, 2] - estimator.foot_radii
+        # Seed the compliant contact solver with 1 mm of compression.
+        self.data.qpos[2] += estimator.ground_z - 0.001 - soles.min()
+        mujoco.mj_forward(self.model, self.data)
+        if len(set(leg for leg, _ in estimator.floor_contacts(self.data))) != 4:
+            raise ValueError("Initial pose must put all four feet on the floor.")
+
+    def apply_disturbance(self, force, offset):
+        """External world force at a world-frame offset from the robot COM."""
+        trunk = self._camera_target_id
+        lever = self.data.subtree_com[trunk] + offset - self.data.xipos[trunk]
+        self.data.xfrc_applied[trunk, :3] = force
+        self.data.xfrc_applied[trunk, 3:] = np.cross(lever, force)
 
     def reset(self, base_position, base_quaternion, joint_angles):
         mujoco.mj_resetData(self.model, self.data)
@@ -64,11 +82,11 @@ class MujocoSim:
 
         tau = np.asarray(tau, dtype=float)
 
-        for leg in range(4):
-            lower = self.torque_limits[leg, :, 0]
-            upper = self.torque_limits[leg, :, 1]
-            
-            self.data.ctrl[self.actuator_ids[leg]] = np.clip(tau[leg], lower, upper)
+        if tau.shape != (4, 3) or not np.isfinite(tau).all():
+            raise ValueError("Motor torques must be a finite (4, 3) array.")
+        self.data.ctrl[self.actuator_ids] = np.clip(
+            tau, self.torque_limits[..., 0], self.torque_limits[..., 1]
+        )
         
         mujoco.mj_step2(self.model, self.data)
         
@@ -84,6 +102,12 @@ class MujocoSim:
         )
 
         with self.viewer.lock():
+            # Set the initial values once so the viewer's hotkeys keep working.
+            flags = self.viewer.opt.flags
+            flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = self.viewer_options["contact_forces"]
+            flags[mujoco.mjtVisFlag.mjVIS_PERTFORCE] = self.viewer_options["perturb_forces"]
+            flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = self.viewer_options["contact_points"]
+            flags[mujoco.mjtVisFlag.mjVIS_CONTACTSPLIT] = self.viewer_options["split_contact_forces"]
             self.viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
             self.viewer.cam.lookat[:] = [
                 self.data.xpos[self._camera_target_id, 0],
@@ -130,5 +154,15 @@ class MujocoSim:
 
     def close(self):
         if self.viewer is not None:
-            self.viewer.close()
-            self.viewer = None
+            # close() requests shutdown. Let the passive render thread release
+            # its model before Python terminates GLFW on Windows.
+            try:
+                self.viewer.close()
+                deadline = time.monotonic() + 2.0
+                while self.viewer.m is not None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+            except mujoco.UnexpectedError:
+                # The user closed the window and the native viewer is already gone.
+                pass
+            finally:
+                self.viewer = None

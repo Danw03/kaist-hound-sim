@@ -1,27 +1,9 @@
-# Prediction horizon
 k: 20
 control_dt: 0.025
 
-# [roll, pitch, yaw, x, y, z, wx, wy, wz, vx, vy, vz, gravity]
-state_weights:
-  - 1.0
-  - 1.0
-  - 1.0
-  - 0.0
-  - 0.0
-  - 50.0
-  - 0.0
-  - 0.0
-  - 1.0
-  - 1.0
-  - 1.0
-  - 1.0
-  - 0.0
-
+# MATLAB order: roll, pitch, yaw, x, y, z, wx, wy, wz, vx, vy, vz, g
+state_weights: [1, 1, 1, 0, 0, 50, 0, 0, 1, 1, 1, 1, 0]
 force_weight: 1.0e-6
-
-
-# Contact force constraints
 friction_coefficient: 0.6
 min_normal_force: 10.0
 max_normal_force: 666.0
