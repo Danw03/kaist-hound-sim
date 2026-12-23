@@ -9,21 +9,14 @@ class StateEstimator:
 
     def __init__(self, model):
         self.model = model
-        
-        self.qpos_ids = np.array([
-            [16, 17, 18],   # FL (roll, hip, knee)
-            [13, 14, 15],   # FR (roll, hip, knee)
-            [10, 11, 12],   # RL (roll, hip, knee)
-            [ 7,  8,  9],   # RR (roll, hip, knee)
-        ], dtype=int)
-        
+
         self.qvel_ids = np.array([
             [15, 16, 17],   # FL (roll, hip, knee)
             [12, 13, 14],   # FR (roll, hip, knee)
             [ 9, 10, 11],   # RL (roll, hip, knee)
             [ 6,  7,  8],   # RR (roll, hip, knee)
         ], dtype=int)
-        
+
         self.base_id = model.body("trunk").id
         self.foot_ids = [
             model.body("FL_foot").id,
@@ -31,7 +24,7 @@ class StateEstimator:
             model.body("RL_foot").id,
             model.body("RR_foot").id,
         ]
-        
+
         self.mass = float(model.body_subtreemass[self.base_id])
         self.floor_id = model.geom("floor").id
         self.ground_z = float(model.geom_pos[self.floor_id, 2])
@@ -91,9 +84,6 @@ class StateEstimator:
         rotation = data.xmat[self.base_id].reshape(3, 3).copy()
         rpy = rotation_to_rpy(rotation)
 
-        trunk_position = data.xpos[self.base_id].copy()
-        trunk_com_position = data.xipos[self.base_id].copy()
-
         # Entire robot COM
         whole_body_com = data.subtree_com[self.base_id].copy()
 
@@ -114,18 +104,6 @@ class StateEstimator:
         mujoco.mj_comVel(self.model, fixed)
         mujoco.mj_rne(self.model, fixed, 0, self.leg_bias)
 
-        body_velocity = np.zeros(6)
-        mujoco.mj_objectVelocity(
-            self.model,
-            data,
-            mujoco.mjtObj.mjOBJ_BODY,
-            self.base_id,
-            body_velocity,
-            0,
-        )
-
-        trunk_com_velocity = body_velocity[3:6].copy()
-
         foot_positions = data.xpos[self.foot_ids].copy()
         contact_points = foot_positions.copy()
         contact_points[:, 2] = self.ground_z
@@ -134,7 +112,6 @@ class StateEstimator:
             contacts[leg] = True
             contact_points[leg] = data.contact[index].pos
 
-        foot_velocities = np.zeros((4, 3))
         foot_jacobians = np.zeros((4, 3, 3))
         contact_jacobians = np.zeros((4, 3, 3))
         jdot_dq = np.empty((4, 3))
@@ -143,7 +120,6 @@ class StateEstimator:
         for leg, foot_id in enumerate(self.foot_ids):
             # Swing targets the sphere center. Stance applies force at the ground.
             mujoco.mj_jacBody(self.model, data, jacobian_full, None, foot_id)
-            foot_velocities[leg] = jacobian_full @ data.qvel
             foot_jacobians[leg] = jacobian_full[:, self.qvel_ids[leg]]
             mujoco.mj_jacDot(self.model, fixed, jacobian_full, None, foot_positions[leg], foot_id)
             jdot_dq[leg] = rotation.T @ (jacobian_full @ fixed.qvel)
@@ -161,9 +137,7 @@ class StateEstimator:
             "linear_velocity": whole_body_com_velocity,
 
             "angular_velocity": angular_velocity,
-            "trunk_angular_velocity": body_velocity[:3].copy(),
 
-            "q": data.qpos[self.qpos_ids].copy(),
             "dq": data.qvel[self.qvel_ids].copy(),
             "leg_bias": self.leg_bias[self.qvel_ids],
             "leg_inertia": leg_inertia,
@@ -171,13 +145,9 @@ class StateEstimator:
 
             # Floating joint: world translation, body angular velocity.
             "base_velocity": data.qvel[:6].copy(),
-            "trunk_position": trunk_position,
-            "trunk_com_position": trunk_com_position,
-            "trunk_com_velocity": trunk_com_velocity,
-            "whole_body_com_position": whole_body_com,
+            "trunk_position": data.xpos[self.base_id].copy(),
 
             "foot_positions_world": foot_positions,
-            "foot_velocities_world": foot_velocities,
             "foot_jacobians_world": foot_jacobians,
             "contact_jacobians_world": contact_jacobians,
             "foot_contacts": contacts,

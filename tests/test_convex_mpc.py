@@ -1,4 +1,3 @@
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,7 +12,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "src"))
 
 from control.convexMPC.controller import ConvexMPCController
-from main import parse_args, read_config, run
+from main import read_config, run
 from planning.footstep_planner import FootstepPlanner
 from planning.gait_scheduler import GAIT_NAMES, GaitScheduler
 from planning.reference_generator import ReferenceGenerator
@@ -54,12 +53,12 @@ class ConvexMPCTest(unittest.TestCase):
 
     def test_trot_phase_boundaries_and_flight(self):
         scheduler = GaitScheduler(read_config("mpc"), dict(gait=1, t_stance=0.1, t_swing=0.2))
-        cycle = scheduler.get_contact(0.0)[:, :12]
+        cycle = scheduler.predict(0.0)[0][:, :12]
         np.testing.assert_array_equal(cycle.sum(axis=0), [2] * 4 + [0] * 2 + [2] * 4 + [0] * 2)
         np.testing.assert_array_equal(cycle[:, 0], [1, 0, 0, 1])
         np.testing.assert_array_equal(cycle[:, 6], [0, 1, 1, 0])
         for time in (0.3, 0.6, 3.0, 30.0):
-            np.testing.assert_array_equal(scheduler.get_contact(time)[:, :12], cycle)
+            np.testing.assert_array_equal(scheduler.predict(time)[0][:, :12], cycle)
 
     def test_turn_with_changing_contacts(self):
         # MATLAB R2025a genRef, Eqs. (25), (33) with expm, then quadprog.
@@ -76,7 +75,10 @@ class ConvexMPCTest(unittest.TestCase):
                      foot_positions_world=position + hips - [0, 0, 0.6])
         controller = ConvexMPCController(mpc, robot, -9.8)
         reference = ReferenceGenerator(mpc, gait, -9.8).generate_reference(state)
-        contact = GaitScheduler(mpc, gait).get_contact(0.055)
+        scheduler = GaitScheduler(mpc, gait)
+        # The MATLAB reference fixture samples on a uniform time grid.
+        times = .055 + np.arange(mpc["k"]) * mpc["control_dt"]
+        contact = np.column_stack([scheduler.current_phase(t)[0] for t in times])
         arms = FootstepPlanner(hips, 0.1, 0).get_lever_arms(state, reference, contact)
         forces = controller.compute_forces(state, reference, contact, arms)
         np.testing.assert_allclose(reference[[2, 9, 10], 0], [0.3019136246, 0.5341094108, 0.1377085160])
@@ -92,32 +94,38 @@ class ConvexMPCTest(unittest.TestCase):
 
 
 class MuJoCoTest(unittest.TestCase):
-    def simulate(self, *args):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "run.npz"
-            subprocess.run([sys.executable, "-B", str(PROJECT / "src/main.py"), "--headless",
-                            "--results-dir", directory, "--log", str(path), *args],
-                           check=True, stdout=subprocess.DEVNULL)
-            for filename in ("state_graphs.png", "force_graphs.png"):
-                with Image.open(Path(directory) / filename) as image:
+    def simulate(self, speed, duration):
+        sim = read_config("simulation")
+        sim["duration"] = duration
+        sim["viewer"]["enabled"] = False
+        sim["results"]["show_plots"] = False
+        sim["disturbance"]["force"] = [0., 0., 0.]
+        gait = dict(read_config("gait"), gait=1, v_des=[speed, 0., 0.], w_des=0.)
+        configs = dict(simulation=sim, gait=gait, mpc=read_config("mpc"), robot=read_config("robot"))
+        with tempfile.TemporaryDirectory() as directory, patch("main.read_config", configs.__getitem__):
+            sim["results"]["directory"] = directory
+            run()
+            folder, = Path(directory).iterdir()
+            for filename in ("state_graphs.png", "force_graphs.png", "gait_graphs.png", "swing_graphs.png"):
+                with Image.open(folder / filename) as image:
                     self.assertEqual(image.format, "PNG")
                     image.verify()
-            with np.load(path) as samples:
+            with np.load(folder / "run.npz") as samples:
                 return dict(samples)
 
     def test_configured_duration_and_viewer_forces(self):
         config = read_config("simulation")
         config["duration"] = 0.031
-        config["viewer"].update(contact_forces=True, perturb_forces=True)
-        with patch.object(sys, "argv", ["main.py"]), patch("main.read_config") as read, \
+        config["viewer"].update(enabled=True, contact_forces=True, perturb_forces=True)
+        with patch("main.read_config") as read, \
                 patch("mujoco.viewer.launch_passive") as launch, \
-                patch.object(History, "plot_results", autospec=True) as plot:
+                patch.object(History, "save", autospec=True) as plot:
             read.side_effect = lambda name: config if name == "simulation" else read_config(name)
             viewer = launch.return_value
             viewer.opt = mujoco.MjvOption()
             viewer.cam = mujoco.MjvCamera()
             viewer.m = None
-            run(parse_args())
+            run()
             history = plot.call_args.args[0]
             self.assertEqual(len(history.samples["t"]), 31)
             self.assertEqual(len(history.samples["F"]), 2)
@@ -125,7 +133,7 @@ class MuJoCoTest(unittest.TestCase):
             self.assertTrue(viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_PERTFORCE])
 
     def test_zero_speed_trot_keeps_cycling(self):
-        data = self.simulate("--gait", "trot", "--duration", "1", "--vx", "0")
+        data = self.simulate(speed=0., duration=1.)
         self.assertTrue(data["contact"].any(axis=0).all())
         self.assertTrue((~data["contact"]).any(axis=0).all())
         self.assertTrue((~data["foot_contacts"]).any(axis=0).all())
@@ -133,7 +141,13 @@ class MuJoCoTest(unittest.TestCase):
         np.testing.assert_array_equal(data["F"][~data["contact"]], 0.)
 
     def test_trot_tracks_speed_and_lifts_each_foot(self):
-        data = self.simulate("--gait", "trot", "--duration", "2", "--vx", "1")
+        data = self.simulate(speed=1., duration=2.)
+        scheduler = GaitScheduler(read_config("mpc"), dict(read_config("gait"), gait=1))
+        expected = [scheduler.current_phase(t)[0] for t in data["t"]]
+        np.testing.assert_array_equal(data["scheduled_contact"], expected)
+        support = data["contact"][np.searchsorted(data["t_mpc"], data["t"], side="right") - 1]
+        self.assertTrue(np.isnan(data["swing_reference"][support]).all())
+        self.assertTrue(np.isfinite(data["swing_reference"][~support]).all())
         # A contact event can advance the next MPC solve.
         intervals = np.diff(np.append(data["t_mpc"], 2.0))
         self.assertTrue(np.all(intervals > 0))

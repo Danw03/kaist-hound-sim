@@ -32,8 +32,6 @@ class GaitScheduler:
         self.stance = round(stance * 10000)
         self.period = round((stance + swing) * 10000)
         self.offsets = np.rint(offsets * 10000).astype(int)
-        times = offsets[:, None] + np.arange(self.k) * self.dt
-        self.ticks = np.rint(times * 10000).astype(int)
 
     def current_phase(self, current_time):
         """Scheduled contact and seconds until touchdown on the leg-control clock."""
@@ -54,7 +52,3 @@ class GaitScheduler:
             intervals[j] = ticks / 10000
             phase = (phase + ticks) % self.period
         return contact, intervals
-
-    def get_contact(self, current_time):
-        phase = (round(current_time * 10000) + self.ticks) % self.period
-        return phase < self.stance

@@ -21,6 +21,7 @@ class SwingLegController:
         self.height = height
         self.start = np.zeros((4, 3))
         self.target = np.zeros((4, 3))
+        self.reference = np.full((4, 3), np.nan)
         self.liftoff = np.zeros(4)
         self.duration = np.zeros(4)
 
@@ -70,6 +71,7 @@ class SwingLegController:
 
     def compute_torque(self, state, leg):
         target = self.trajectory(leg, state["time"])
+        self.reference[leg] = target[0]
         p_ref, v_ref, a_ref = self.body_reference(state, *target)
         rot = state["rotation"].T
         jacobian = rot @ state["foot_jacobians_world"][leg]
