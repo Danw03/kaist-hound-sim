@@ -13,6 +13,7 @@ class MujocoSim:
 
         self.model.opt.timestep = self.dt
         self.model.opt.gravity[:] = config["gravity"]
+        self.model.opt.noslip_iterations = config.get("noslip_iterations", 0)
         self.model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
 
         self.data = mujoco.MjData(self.model)
@@ -33,7 +34,7 @@ class MujocoSim:
 
         self._step_prepared = False
 
-    def reset_standing(self, joint_angles, estimator):
+    def reset_on_ground(self, joint_angles, estimator):
         """Set the floating-base height from the lowest point of the four spheres."""
         self.reset([0, 0, 0.6], [1, 0, 0, 0], np.tile(joint_angles, (4, 1)))
         soles = self.data.xpos[estimator.foot_ids, 2] - estimator.foot_radii

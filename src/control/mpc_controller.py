@@ -14,5 +14,5 @@ class MPCController(ABC):
         ))
 
     @abstractmethod
-    def compute_forces(self, state, reference, contact_sequence, lever_arms):
+    def compute_forces(self, state, reference, contact_sequence, lever_arms, intervals=None):
         """Return (4, 3) world-frame ground reaction forces in FL, FR, RL, RR order."""

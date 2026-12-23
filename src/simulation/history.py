@@ -19,12 +19,13 @@ class History:
         self.peak_torque = 0.0
         self.saturated_steps = 0
 
-    def plan(self, state, mpc, elapsed, reference, contact, arms):
+    def plan(self, state, mpc, elapsed, reference, contact, arms, intervals):
         self.samples["solver_time"].append(elapsed)
         self.samples["solver_cost"].append(mpc.objective)
         self.samples["t_mpc"].append(state["time"])
         self.samples["F"].append(mpc.forces[0].copy())
         if self.record_details:
+            self.samples["mpc_intervals"].append(intervals)
             self.samples["Xref"].append(reference)
             self.samples["contact"].append(contact[:, 0])
             self.samples["R"].append(arms[0])
@@ -74,13 +75,10 @@ class History:
         ax.spines[["top", "right"]].set_visible(False)
         ax.legend(loc="upper right", ncol=4, frameon=False, fontsize=9)
 
-    def _plot_states(self, axes, displacement=False):
+    def _plot_states(self, axes):
         states = np.asarray(self.samples["X"])
-        if displacement:
-            states[:, 3:6] = (states[:, 3:6] - states[0, 3:6]) * 1000
         panels = [
-            (3, "COM displacement" if displacement else "COM position",
-             "mm" if displacement else "m", ("X", "Y", "Z")),
+            (3, "COM position", "m", ("X", "Y", "Z")),
             (0, "Trunk attitude", "rad", ("Roll", "Pitch", "Yaw")),
             (9, "COM linear velocity", "m/s", ("$v_x$", "$v_y$", "$v_z$")),
             (6, "SRB angular velocity", "rad/s", (r"$\omega_x$", r"$\omega_y$", r"$\omega_z$")),
@@ -134,9 +132,9 @@ class History:
         fig = Figure(figsize=(14, 11), layout="constrained")
         fig.suptitle(f"KAIST Hound   /   ConvexMPC   /   {gait}", fontsize=17, weight="bold")
         axes = fig.subplots(4, 2)
-        self._plot_states(axes[:2], displacement=gait == "stand")
+        self._plot_states(axes[:2])
         # Use the same force scale for all legs. Zoom into the final strides.
-        start_time = 0 if gait == "stand" else max(0, time[-1] - 1)
+        start_time = max(0, time[-1] - 1)
         visible = measured[time >= start_time]
         lower = min(visible.min(), 0)
         upper = max(visible.max(), planned[plan_time >= start_time, :, 2].max(initial=0))

@@ -15,12 +15,43 @@ sys.path.insert(0, str(PROJECT / "src"))
 from control.convexMPC.controller import ConvexMPCController
 from main import parse_args, read_config, run
 from planning.footstep_planner import FootstepPlanner
-from planning.gait_scheduler import GaitScheduler
+from planning.gait_scheduler import GAIT_NAMES, GaitScheduler
 from planning.reference_generator import ReferenceGenerator
 from simulation.history import History
 
 
 class ConvexMPCTest(unittest.TestCase):
+    def test_matlab_gait_ids_and_phase_offsets(self):
+        mpc = read_config("mpc")
+        # Contact pattern 75 ms into a 100 ms support, 200 ms swing cycle.
+        patterns = {"trot": [1, 0, 0, 1], "pronk": [1, 1, 1, 1], "bound": [1, 1, 0, 0],
+                    "gallop": [1, 0, 0, 0], "pace": [1, 0, 1, 0]}
+        self.assertEqual(GAIT_NAMES, tuple(patterns))
+        for index, (name, feet) in enumerate(patterns.items(), 1):
+            with self.subTest(gait=name):
+                scheduler = GaitScheduler(mpc, dict(gait=index, t_stance=.1, t_swing=.2))
+                self.assertEqual(scheduler.name, name)
+                np.testing.assert_array_equal(scheduler.current_phase(.075)[0], feet)
+                plan, _ = scheduler.predict(.075)
+                np.testing.assert_array_equal(plan[:, 0], feet)
+                self.assertTrue(plan.any(axis=1).all())
+                self.assertTrue((~plan).any(axis=1).all())
+        for index in (0, 6):
+            with self.assertRaisesRegex(ValueError, "Unknown gait id"):
+                GaitScheduler(mpc, dict(gait=index, t_stance=.1, t_swing=.2))
+
+    def test_zero_command_replans_from_measured_com(self):
+        mpc = read_config("mpc")
+        gait = dict(read_config("gait"), gait=1, v_des=[0., 0., 0.], w_des=0.)
+        gen = ReferenceGenerator(mpc, gait, -9.81)
+        state = dict(position=np.array([1.5, -2.5, .54]), rpy=np.zeros(3),
+                     linear_velocity=np.zeros(3), angular_velocity=np.zeros(3))
+        gen.generate_reference(state)
+        state["position"] += [.1, -.2, .03]
+        ref = gen.generate_reference(state)
+        np.testing.assert_allclose(ref[3:6].T, np.tile([1.6, -2.7, .54], (mpc["k"], 1)))
+        np.testing.assert_array_equal(ref[6:12], 0.)
+
     def test_trot_phase_boundaries_and_flight(self):
         scheduler = GaitScheduler(read_config("mpc"), dict(gait=1, t_stance=0.1, t_swing=0.2))
         cycle = scheduler.get_contact(0.0)[:, :12]
@@ -30,8 +61,8 @@ class ConvexMPCTest(unittest.TestCase):
         for time in (0.3, 0.6, 3.0, 30.0):
             np.testing.assert_array_equal(scheduler.get_contact(time)[:, :12], cycle)
 
-    def test_matlab_turn_with_changing_contacts(self):
-        # Reference values from MATLAB R2025a genRef, get_R, get_QP and quadprog.
+    def test_turn_with_changing_contacts(self):
+        # MATLAB R2025a genRef, Eqs. (25), (33) with expm, then quadprog.
         mpc = read_config("mpc")
         gait = dict(gait=1, t_stance=0.1, t_swing=0.2, v_des=[1, 0, 0],
                     a_des=10, w_des=15, alpha_des=30)
@@ -49,10 +80,11 @@ class ConvexMPCTest(unittest.TestCase):
         arms = FootstepPlanner(hips, 0.1, 0).get_lever_arms(state, reference, contact)
         forces = controller.compute_forces(state, reference, contact, arms)
         np.testing.assert_allclose(reference[[2, 9, 10], 0], [0.3019136246, 0.5341094108, 0.1377085160])
-        np.testing.assert_allclose(arms[0, 1], [0.4109030709, 0.0024411171, -0.6])
-        np.testing.assert_allclose(forces[[0, 3]], [[6, -5.925128, 10],
-                                                  [286.821014, 82.501586, 584.304395]], atol=0.002)
-        self.assertAlmostEqual(controller.objective, -485.277682586, places=5)
+        np.testing.assert_allclose(arms[0, 0], [.365, .12, -.6])
+        np.testing.assert_allclose(arms[1, 0], state["foot_positions_world"][0] - reference[3:6, 0])
+        np.testing.assert_allclose(forces[[0, 3]], [[6, -6, 10],
+                                                  [292.635715, 84.901581, 598.783633]], atol=.002)
+        self.assertAlmostEqual(controller.objective, -525.63326381, places=5)
         np.testing.assert_array_equal(controller.forces[~contact.T], 0)
         active = controller.forces[contact.T]
         self.assertTrue(np.all(np.abs(active[:, :2]) <= 0.6 * active[:, 2:] + 1e-5))
@@ -92,25 +124,21 @@ class MuJoCoTest(unittest.TestCase):
             self.assertTrue(viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE])
             self.assertTrue(viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_PERTFORCE])
 
-    def test_standing_damps_push_with_shared_weights(self):
-        data = self.simulate("--gait", "stand", "--duration", "4", "--push", "30", "0", "0")
-        self.assertTrue(data["foot_contacts"].all())
-        position = data["X"][:, 3:6]
-        displacement = position - position[0]
-        self.assertLess(np.max(np.abs(displacement[:, 2])), 0.002)
-        self.assertGreater(displacement[:, 0].max(), 0.002)
-        # The shared Q penalizes velocity and tilt but leaves x and y unweighted.
-        self.assertLess(np.linalg.norm(displacement[:, :2], axis=1).max(), 0.01)
-        self.assertGreater(data["X"][:, 9].max(), 0.02)
-        self.assertLess(np.linalg.norm(data["X"][-1, 9:12]), 0.001)
-        # The force arms need the displaced COM even when commanded speed is zero.
-        np.testing.assert_allclose(data["Xref"][-1, 3:5, 0], position[-1, :2], atol=1e-4)
-        self.assertLess(np.abs(data["X"][:, :2]).max(), np.deg2rad(1))
-        self.assertAlmostEqual(data["measured_forces"][-100:, :, 2].sum(axis=1).mean(), 421.65, delta=1)
+    def test_zero_speed_trot_keeps_cycling(self):
+        data = self.simulate("--gait", "trot", "--duration", "1", "--vx", "0")
+        self.assertTrue(data["contact"].any(axis=0).all())
+        self.assertTrue((~data["contact"]).any(axis=0).all())
+        self.assertTrue((~data["foot_contacts"]).any(axis=0).all())
+        self.assertGreater(data["X"][:, 5].min(), .45)
+        np.testing.assert_array_equal(data["F"][~data["contact"]], 0.)
 
     def test_trot_tracks_speed_and_lifts_each_foot(self):
         data = self.simulate("--gait", "trot", "--duration", "2", "--vx", "1")
-        self.assertEqual(len(data["t_mpc"]), 80)
+        # A contact event can advance the next MPC solve.
+        intervals = np.diff(np.append(data["t_mpc"], 2.0))
+        self.assertTrue(np.all(intervals > 0))
+        self.assertLessEqual(intervals.max(), read_config("mpc")["control_dt"] + 1e-9)
+        self.assertTrue(np.all(intervals <= data["mpc_intervals"][:, 0] + 1e-9))
         self.assertTrue(np.isfinite(data["X"]).all())
         self.assertTrue(np.all(data["foot_positions"][:, :, 2].max(axis=0) > 0.075))
         self.assertTrue(np.any(~data["foot_contacts"].any(axis=1)))

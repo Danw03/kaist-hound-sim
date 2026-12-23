@@ -61,7 +61,7 @@ def run(args):
     mpc = read_config("mpc")
     gait = read_config("gait")
     if args.gait is not None:
-        gait["gait"] = GAIT_NAMES.index(args.gait)
+        gait["gait"] = GAIT_NAMES.index(args.gait) + 1
     if args.vx is not None:
         gait["v_des"][0] = args.vx
     if args.vy is not None:
@@ -72,30 +72,31 @@ def run(args):
     disturbance = simulation["disturbance"]
     push = np.asarray(args.push if args.push is not None else disturbance["force"])
     start, end = disturbance["time"]
+    scheduler = GaitScheduler(mpc, gait)
     sim = MujocoSim(project_dir / simulation["world"], simulation)
     steps_per_mpc = round(mpc["control_dt"] / sim.dt)
     if steps_per_mpc < 1 or not np.isclose(steps_per_mpc * sim.dt, mpc["control_dt"]):
         raise ValueError("MPC interval must be a positive multiple of simulation timestep.")
 
     estimator = StateEstimator(sim.model)
-    sim.reset_standing(robot["joint_angles"], estimator)
+    sim.reset_on_ground(robot["joint_angles"], estimator)
     nominal = estimator.calibrate(sim.data)
     gravity = float(sim.model.opt.gravity[2])
-    scheduler = GaitScheduler(mpc, gait)
     reference_generator = ReferenceGenerator(mpc, gait, gravity)
     planner = FootstepPlanner(nominal["hip_offsets"], gait["t_stance"], estimator.ground_z)
     controller = ConvexMPCController(mpc, nominal, gravity)
-    legs = LegController(robot, gait, mpc["control_dt"], estimator.foot_radii)
+    legs = LegController(robot, gait, estimator.foot_radii, estimator.ground_z)
     history = History(record_details=args.log is not None or args.plot is not None)
-    gait_name = GAIT_NAMES[scheduler.gait]
+    gait_name = scheduler.name
     results = simulation["results"]
     directory = args.results_dir
     if directory is None:
         run_name = f"{datetime.now():%Y%m%d_%H%M%S_%f}_{gait_name}"
         directory = project_dir / results["directory"] / run_name
     print(f"gait={gait_name} duration={duration:g}s mass={estimator.mass:.3f}kg "
-          f"dt={sim.dt:g}s MPC={mpc['control_dt']:g}s horizon={controller.k}", flush=True)
+          f"dt={sim.dt:g}s max_MPC_dt={mpc['control_dt']:g}s horizon={controller.k}", flush=True)
     step = 0
+    next_mpc = 0
     next_report = 0.0
     show_plots = False
     try:
@@ -105,16 +106,19 @@ def run(args):
         while step * sim.dt < duration and (args.headless or sim.is_running()):
             sim.prepare_step()
             state = estimator.update(sim.data)
-            if step % steps_per_mpc == 0:
-                # genRef -> get_Contact -> get_R -> get_QP -> first optimal forces.
-                reference = reference_generator.generate_reference(state)
-                contact = scheduler.get_contact(state["time"])
+            changed = legs.update_contacts(state, *scheduler.current_phase(state["time"]))
+            if changed or step >= next_mpc:
+                scheduled, intervals = scheduler.predict(state["time"])
+                # Apply only the first interval, even when it ends before control_dt.
+                next_mpc = step + max(1, round(intervals[0] / sim.dt))
+                reference = reference_generator.generate_reference(state, intervals)
+                contact = legs.contact_plan(scheduled)
                 arms = planner.get_lever_arms(state, reference, contact)
                 before = perf_counter()
-                forces = controller.compute_forces(state, reference, contact, arms)
+                forces = controller.compute_forces(state, reference, contact, arms, intervals)
                 elapsed = perf_counter() - before
-                legs.update_plan(state, contact, reference, arms, forces)
-                history.plan(state, controller, elapsed, reference, contact, arms)
+                legs.update_plan(contact, reference, arms, forces)
+                history.plan(state, controller, elapsed, reference, contact, arms, intervals)
 
             if push.any():
                 applied = push if start <= step * sim.dt < end else np.zeros(3)

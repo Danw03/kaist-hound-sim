@@ -2,6 +2,7 @@ world: worlds/flat.xml
 duration: 10.0  # Total simulated time [s]. Override with --duration.
 timestep: 0.001
 gravity: [0.0, 0.0, -9.81]
+noslip_iterations: 3  # Max MuJoCo friction solver post-processing sweeps per step. 0 disables NoSlip.
 
 # Initial MuJoCo viewer settings. Press the indicated key to toggle at runtime.
 viewer:
@@ -17,5 +18,5 @@ results:
 # World-frame force [N] applied at this offset [m] from the whole-body COM.
 disturbance:
   time: [2.0, 2.2]
-  force: [0.0, 0.0, 0.0]
+  force: [0.0, 300.0, 0.0]
   offset: [0.0, 0.0, 0.0]

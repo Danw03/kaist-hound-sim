@@ -8,7 +8,7 @@ from utils.rotation import rotation_z, skew_symmetric
 
 
 class ConvexMPCController(MPCController):
-    """Condensed SRB QP from MATLAB/ConvexMPC/MPC, with active contacts only."""
+    """Di Carlo et al., Eqs. (25)-(32), condensed over active contacts."""
 
     def __init__(self, mpc, robot, gravity):
         super().__init__(gravity)
@@ -29,7 +29,7 @@ class ConvexMPCController(MPCController):
         self.objective = 0.0
         self.iterations = 0
 
-    def compute_forces(self, state, reference, contact_sequence, lever_arms):
+    def compute_forces(self, state, reference, contact_sequence, lever_arms, intervals=None):
         contact = np.asarray(contact_sequence, dtype=bool)
         if contact.shape != (4, self.k) or reference.shape != (13, self.k):
             raise ValueError("Expected contact (4, k) and reference (13, k).")
@@ -41,7 +41,7 @@ class ConvexMPCController(MPCController):
         self.objective = 0.0
         if contact.any():
             current = self.get_current_state(state)
-            H, g = self.get_qp(current, reference, lever_arms, contact)
+            H, g = self.get_qp(current, reference, lever_arms, contact, intervals)
             solution = self.solve(H, g)
             # MATLAB expandForceVector, in time-major then FL, FR, RL, RR order.
             self.forces[contact.T] = solution.reshape(-1, 3)
@@ -65,30 +65,43 @@ class ConvexMPCController(MPCController):
         B[9:12] = np.tile(np.eye(3) / self.mass, len(active_arms))
         return B
 
-    def get_qp(self, current, reference, lever_arms, contact):
-        # MATLAB uses forward Euler and one average-yaw A over the horizon.
+    def get_qp(self, current, reference, lever_arms, contact, intervals=None):
         contact = np.asarray(contact, dtype=bool)
-        Ad = np.eye(13) + self.dt * self.get_a(reference)
+        if intervals is None:
+            intervals = np.full(self.k, self.dt)
+        intervals = np.asarray(intervals, dtype=float)
+        if intervals.shape != (self.k,) or not np.all(np.isfinite(intervals) & (intervals > 0)):
+            raise ValueError("Expected one finite, positive duration per prediction step.")
+        A = self.get_a(reference)
+        identity = np.eye(13)
         n_inputs = 3 * np.count_nonzero(contact)
         Bqp = np.zeros((self.k, 13, n_inputs))
         error = np.empty((self.k, 13))
         unforced = current
         col = 0
-        for step in range(self.k):
+        for step, dt in enumerate(intervals):
+            # Exact zero-order hold for this SRB model: A^3 = 0 and A^2 B = 0.
+            # Thus exp(A dt) = I + G A and the discrete input matrix is G B.
+            G = dt * (identity + 0.5 * dt * A)
+            Ad = identity + G @ A
             unforced = Ad @ unforced
             error[step] = unforced - reference[:, step]
             if step:
                 Bqp[step, :, :col] = Ad @ Bqp[step - 1, :, :col]
             active_arms = lever_arms[step, contact[:, step]]
             if len(active_arms):
-                Bd = self.dt * self.get_b(reference[2, step], active_arms)
+                yaw = current[2] if step == 0 else reference[2, step - 1]
+                Bd = G @ self.get_b(yaw, active_arms)
                 Bqp[step, :, col:col + Bd.shape[1]] = Bd
                 col += Bd.shape[1]
 
         Bqp = Bqp.reshape(13 * self.k, n_inputs)
-        weighted = 2 * Bqp.T * self.weights
+        # Give short intervals their share of both costs. Unit scale recovers
+        # the MATLAB fixed-period QP, with the same weights for every gait.
+        scale = intervals / self.dt
+        weighted = 2 * Bqp.T * (self.weights * np.repeat(scale, 13))
         H = weighted @ Bqp
-        H[np.diag_indices(n_inputs)] += 2 * self.force_weight
+        H[np.diag_indices(n_inputs)] += 2 * self.force_weight * np.repeat(scale, 3 * contact.sum(axis=0))
         g = weighted @ error.ravel()
         return (H + H.T) * 0.5, g
 

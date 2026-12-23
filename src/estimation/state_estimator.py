@@ -41,6 +41,10 @@ class StateEstimator:
         self.hip_ids = [model.body(f"{leg}_thigh").id for leg in ("FL", "FR", "RL", "RR")]
         self.inverse_inertia = None
         self.mass_matrix = np.empty((model.nv, model.nv))
+        # Eq. (2) uses leg dynamics relative to the trunk. Keep its pose and
+        # gravity orientation, but freeze its velocity in this scratch state.
+        self.leg_data = mujoco.MjData(model)
+        self.leg_bias = np.empty(model.nv)
 
     def calibrate(self, data):
         """Freeze the composite inertia about whole-body COM in trunk axes at reset."""
@@ -102,6 +106,14 @@ class StateEstimator:
         mujoco.mj_fullM(self.model, data, self.mass_matrix)
         leg_inertia = self.mass_matrix[self.qvel_ids[:, :, None], self.qvel_ids[:, None, :]]
 
+        fixed = self.leg_data
+        fixed.qpos[:] = data.qpos
+        fixed.qvel[6:] = data.qvel[6:]
+        mujoco.mj_kinematics(self.model, fixed)
+        mujoco.mj_comPos(self.model, fixed)
+        mujoco.mj_comVel(self.model, fixed)
+        mujoco.mj_rne(self.model, fixed, 0, self.leg_bias)
+
         body_velocity = np.zeros(6)
         mujoco.mj_objectVelocity(
             self.model,
@@ -125,6 +137,7 @@ class StateEstimator:
         foot_velocities = np.zeros((4, 3))
         foot_jacobians = np.zeros((4, 3, 3))
         contact_jacobians = np.zeros((4, 3, 3))
+        jdot_dq = np.empty((4, 3))
         jacobian_full = np.zeros((3, self.model.nv))
 
         for leg, foot_id in enumerate(self.foot_ids):
@@ -132,6 +145,8 @@ class StateEstimator:
             mujoco.mj_jacBody(self.model, data, jacobian_full, None, foot_id)
             foot_velocities[leg] = jacobian_full @ data.qvel
             foot_jacobians[leg] = jacobian_full[:, self.qvel_ids[leg]]
+            mujoco.mj_jacDot(self.model, fixed, jacobian_full, None, foot_positions[leg], foot_id)
+            jdot_dq[leg] = rotation.T @ (jacobian_full @ fixed.qvel)
             mujoco.mj_jac(self.model, data, jacobian_full, None, contact_points[leg], foot_id)
             contact_jacobians[leg] = jacobian_full[:, self.qvel_ids[leg]]
 
@@ -150,10 +165,12 @@ class StateEstimator:
 
             "q": data.qpos[self.qpos_ids].copy(),
             "dq": data.qvel[self.qvel_ids].copy(),
-            "joint_bias": data.qfrc_bias[self.qvel_ids].copy(),
+            "leg_bias": self.leg_bias[self.qvel_ids],
             "leg_inertia": leg_inertia,
+            "jdot_dq_body": jdot_dq,
 
-            # Debug / other controllers
+            # Floating joint: world translation, body angular velocity.
+            "base_velocity": data.qvel[:6].copy(),
             "trunk_position": trunk_position,
             "trunk_com_position": trunk_com_position,
             "trunk_com_velocity": trunk_com_velocity,

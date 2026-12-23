@@ -1,7 +1,7 @@
-# MATLAB gait ids: 0 stand, 1 trot, 2 pronk, 3 bound, 4 gallop, 5 pace
-gait: 3
+# MATLAB gait ids: 1 trot, 2 pronk, 3 bound, 4 gallop, 5 pace
+gait: 1
 # ConvexMPC/main.m uses m/s and deg/s for the body-frame commands.
-v_des: [2.5, 0.0, 0.0]
+v_des: [0.0, 0.0, 0.0]
 w_des: 0.0
 a_des: 10.0
 alpha_des: 30.0

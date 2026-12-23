@@ -2,6 +2,7 @@ k: 20
 control_dt: 0.025
 
 # MATLAB order: roll, pitch, yaw, x, y, z, wx, wy, wz, vx, vy, vz, g
+# Di Carlo et al., Table I. Shared by all gaits.
 state_weights: [1, 1, 1, 0, 0, 50, 0, 0, 1, 1, 1, 1, 0]
 force_weight: 1.0e-6
 friction_coefficient: 0.6
