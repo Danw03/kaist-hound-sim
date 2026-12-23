@@ -14,7 +14,7 @@ viewer:
 
 results:
   directory: results/convex_mpc
-  show_plots: true
+  show_plots: false
 
 # World-frame force [N] applied at this offset [m] from the whole-body COM.
 disturbance:

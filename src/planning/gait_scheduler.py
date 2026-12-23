@@ -17,8 +17,8 @@ class GaitScheduler:
         self.name = GAIT_NAMES[self.gait - 1]
         stance = float(gait["t_stance"])
         swing = float(gait["t_swing"])
-        if min(stance, swing) < self.dt or swing > (self.k - 1) * self.dt:
-            raise ValueError("Each phase must span an MPC step and touchdown must fit the horizon.")
+        if self.k < 1 or not np.isfinite([stance, swing, self.dt]).all() or min(stance, swing, self.dt) < .0001:
+            raise ValueError("Use k >= 1 and finite phase and MPC durations of at least 0.1 ms.")
         half = (stance + swing) / 2
         offsets = np.array([
             [0, half, half, 0],                       # trot
@@ -38,17 +38,18 @@ class GaitScheduler:
         phase = (round(current_time * 10000) + self.offsets) % self.period
         return phase < self.stance, (self.period - phase) / 10000
 
-    def predict(self, current_time):
-        """Keep each MPC interval within one contact phase, including off-grid events."""
+    def predict(self, current_time, *, through_touchdown=False):
+        """Split at phase boundaries and optionally cover the current swings."""
         phase = (round(current_time * 10000) + self.offsets) % self.period
-        contact = np.empty((4, self.k), dtype=bool)
-        intervals = np.empty(self.k)
+        contact, intervals = [], []
+        pending = phase >= self.stance if through_touchdown else np.zeros(4, dtype=bool)
         max_ticks = round(self.dt * 10000)
-        for j in range(self.k):
+        while len(intervals) < self.k or pending.any():
             support = phase < self.stance
-            contact[:, j] = support
+            contact.append(support)
+            pending &= ~support
             remaining = np.where(support, self.stance, self.period) - phase
             ticks = min(max_ticks, remaining.min())
-            intervals[j] = ticks / 10000
+            intervals.append(ticks / 10000)
             phase = (phase + ticks) % self.period
-        return contact, intervals
+        return np.asarray(contact).T, np.asarray(intervals)

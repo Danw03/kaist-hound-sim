@@ -1,12 +1,12 @@
 # MATLAB gait ids: 1 trot, 2 pronk, 3 bound, 4 gallop, 5 pace
-gait: 1
+gait: 2
 # ConvexMPC/main.m uses m/s and deg/s for the body-frame commands.
-v_des: [2.0, 0.0, 0.0]
-w_des: 0.0
+v_des: [0.0, 0.0, 0.0]
+w_des: 50.0
 a_des: 10.0
 alpha_des: 30.0
 
 # MATLAB timings [s] and Hound foot clearance [m].
-t_stance: 0.1
-t_swing: 0.2
+t_stance: 1
+t_swing: 1
 swing_height: 0.055

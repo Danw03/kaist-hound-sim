@@ -20,7 +20,9 @@ class ReferenceGenerator:
         if self.initial_height is None:
             self.initial_height = state["position"][2]
 
-        ref = np.zeros((13, self.k))
+        if intervals is None:
+            intervals = np.full(self.k, self.dt)
+        ref = np.zeros((13, len(intervals)))
         ref[12] = self.gravity
         ref[5] = self.initial_height
 
@@ -29,8 +31,7 @@ class ReferenceGenerator:
         rate = state["angular_velocity"][2]
         position = state["position"][:2].copy()
         velocity = state["linear_velocity"][:2].copy()
-        for step in range(self.k):
-            dt = self.dt if intervals is None else intervals[step]
+        for step, dt in enumerate(intervals):
             alpha = np.clip((self.yaw_rate - rate) / dt,
                             -self.max_yaw_acceleration, self.max_yaw_acceleration)
             heading = yaw if self.yaw_rate else 0.0

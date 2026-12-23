@@ -78,17 +78,19 @@ def run():
             state = estimator.update(sim.data)
             changed = legs.update_contacts(state, *scheduler.current_phase(state["time"]))
             if changed or step >= next_mpc:
-                scheduled, intervals = scheduler.predict(state["time"])
+                scheduled, intervals = scheduler.predict(state["time"], through_touchdown=True)
                 # Apply only the first interval, even when it ends before control_dt.
                 next_mpc = step + max(1, round(intervals[0] / sim.dt))
                 reference = reference_generator.generate_reference(state, intervals)
                 contact = legs.contact_plan(scheduled)
                 arms = planner.get_lever_arms(state, reference, contact)
+                # Only foot placement needs to see beyond the MPC horizon.
+                k = controller.k
                 before = perf_counter()
-                forces = controller.compute_forces(state, reference, contact, arms, intervals)
+                forces = controller.compute_forces(state, reference[:, :k], contact[:, :k], arms[:k], intervals[:k])
                 elapsed = perf_counter() - before
                 legs.update_plan(contact, reference, arms, forces)
-                history.plan(state, controller, elapsed, reference, contact, arms, intervals)
+                history.plan(state, controller, elapsed, reference[:, :k], contact[:, :k], arms[:k], intervals[:k])
 
             if has_push:
                 applied = push if start <= step * sim.dt < end else no_force

@@ -44,10 +44,7 @@ class LegController:
         for leg in np.flatnonzero(~self.contact & ~self.scheduled):
             # At touchdown the first support arm starts at the preceding
             # reference endpoint, which is the predicted CoM at landing.
-            landings = np.flatnonzero(contact[leg])
-            if not len(landings):
-                raise ValueError("Increase the MPC horizon k to include the next touchdown.")
-            touchdown = landings[0]
+            touchdown = np.flatnonzero(contact[leg])[0]
             goal = reference[3:6, touchdown - 1] + lever_arms[touchdown, leg]
             goal[2] = self.ground_centers[leg] - self.swing.touchdown_depth
             self.swing.target[leg] = goal
