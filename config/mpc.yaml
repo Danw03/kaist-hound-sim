@@ -1,3 +1,4 @@
+controller: ilqr  # convex_mpc or ilqr
 k: 20
 control_dt: 0.025
 
@@ -8,3 +9,21 @@ force_weight: 1.0e-6
 friction_coefficient: 0.6
 min_normal_force: 10.0
 max_normal_force: 666.0
+
+# MATLAB/iLQR/main.m solver parameters. k counts control intervals here.
+ilqr:
+  max_iter: 10
+  tolerance: 1.0e-2
+  active_tolerance: 1.0e-3
+  lambda_tolerance: 1.0e-9
+  regularization1: 1.0e-5
+  regularization2: 1.0e-5
+  alpha: 2.0
+  beta: 0.9
+  trust_region: 1000.0
+  trust_region_decay: 0.5
+  min_trust_region: 1.0e-3
+  max_trust_region_restarts: 12
+  qp_max_iter: 100
+  feasibility_tolerance: 1.0e-7
+  substeps: 1

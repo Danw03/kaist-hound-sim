@@ -1,5 +1,6 @@
 world: worlds/flat.xml
 duration: 20.0  # Total simulated time [s].
+playback_speed: 1.0  # Viewer and MP4 speed. Use 0.5 for half speed, 0.25 for quarter speed.
 timestep: 0.001
 gravity: [0.0, 0.0, -9.81]
 noslip_iterations: 3  # Max MuJoCo friction solver post-processing sweeps per step. 0 disables NoSlip.
@@ -9,12 +10,13 @@ viewer:
   enabled: true
   contact_forces: true        # F
   perturb_forces: true        # B
-  contact_points: false       # C
+  contact_points: true       # C
   split_contact_forces: false # P, normal and tangential components
 
 results:
-  directory: results/convex_mpc
+  directory: results/{controller}
   show_plots: false
+  record_video: false  # Save simulation.mp4 (720p, 30 fps). Requires ffmpeg on PATH.
 
 # World-frame force [N] applied at this offset [m] from the whole-body COM.
 disturbance:

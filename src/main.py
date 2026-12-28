@@ -1,5 +1,6 @@
-"""KAIST Hound ConvexMPC with a MuJoCo plant and joint torque control."""
+"""KAIST Hound MPC with a MuJoCo plant and joint torque control."""
 
+import argparse
 import os
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +14,7 @@ import numpy as np
 import yaml
 
 from control.convexMPC.controller import ConvexMPCController
+from control.iLQR.controller import ILQRController
 from control.leg_controller import LegController
 from estimation.state_estimator import StateEstimator
 from planning.footstep_planner import FootstepPlanner
@@ -23,6 +25,7 @@ from simulation.mujoco_sim import MujocoSim
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CONTROLLERS = {"convex_mpc": ConvexMPCController, "ilqr": ILQRController}
 
 
 def read_config(name):
@@ -31,13 +34,17 @@ def read_config(name):
         return yaml.safe_load(file)
 
 
-def run():
+def run(controller_name=None, *, duration=None, headless=False):
     simulation = read_config("simulation")
-    duration = float(simulation["duration"])
+    duration = float(simulation["duration"] if duration is None else duration)
     if not np.isfinite(duration) or duration <= 0:
         raise ValueError("Simulation duration must be finite and positive.")
     robot = read_config("robot")
     mpc = read_config("mpc")
+    if controller_name is None:
+        controller_name = mpc["controller"]
+    if controller_name not in CONTROLLERS:
+        raise ValueError(f"Unknown MPC controller {controller_name!r}. Choose from {tuple(CONTROLLERS)}.")
     gait = read_config("gait")
     disturbance = simulation["disturbance"]
     push = np.asarray(disturbance["force"], dtype=float)
@@ -56,12 +63,13 @@ def run():
     gravity = float(sim.model.opt.gravity[2])
     reference_generator = ReferenceGenerator(mpc, gait, gravity)
     planner = FootstepPlanner(nominal["hip_offsets"], gait["t_stance"], estimator.ground_z)
-    controller = ConvexMPCController(mpc, nominal, gravity)
+    controller = CONTROLLERS[controller_name](mpc, nominal, gravity)
     legs = LegController(robot, gait, estimator.foot_radii, estimator.ground_z)
     history = History(legs.ground_centers, gait["t_stance"] + gait["t_swing"])
     results = simulation["results"]
-    directory = ROOT / results["directory"] / f"{datetime.now():%Y%m%d_%H%M%S_%f}_{scheduler.name}"
-    print(f"gait={scheduler.name} duration={duration:g}s mass={estimator.mass:.3f}kg "
+    base = ROOT / results["directory"].replace("{controller}", controller_name)
+    directory = base / f"{datetime.now():%Y%m%d_%H%M%S_%f}_{scheduler.name}"
+    print(f"controller={controller_name} gait={scheduler.name} duration={duration:g}s mass={estimator.mass:.3f}kg "
           f"dt={sim.dt:g}s max_MPC_dt={mpc['control_dt']:g}s horizon={controller.k}", flush=True)
     step = 0
     next_mpc = 0
@@ -70,7 +78,9 @@ def run():
     no_force = np.zeros(3)
     show_plots = False
     try:
-        if simulation["viewer"]["enabled"]:
+        if results["record_video"]:
+            sim.start_recording(directory / "simulation.mp4")
+        if simulation["viewer"]["enabled"] and not headless:
             sim.open_viewer()
             print("Viewer keys  F contact forces | B external forces | C contact points | P split forces")
         while step * sim.dt < duration and sim.is_running():
@@ -109,8 +119,8 @@ def run():
                 )
                 next_report += 1.0
             step += 1
-            sim.render()
-        show_plots = results["show_plots"]
+            sim.render(step)
+        show_plots = results["show_plots"] and not headless
     finally:
         sim.close()
         # On interruption keep the completed steps without blocking in a plot window.
@@ -119,4 +129,9 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--controller", choices=CONTROLLERS, help="Override config/mpc.yaml for this run.")
+    parser.add_argument("--duration", type=float, help="Simulation time in seconds.")
+    parser.add_argument("--headless", action="store_true", help="Skip interactive viewer and plot windows.")
+    args = parser.parse_args()
+    run(args.controller, duration=args.duration, headless=args.headless)

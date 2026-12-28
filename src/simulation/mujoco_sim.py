@@ -1,3 +1,5 @@
+import shutil
+import subprocess
 import time
 
 import mujoco
@@ -28,6 +30,10 @@ class MujocoSim:
         self.torque_limits = self.model.actuator_ctrlrange[self.actuator_ids]
 
         self.viewer = None
+        self.video = None
+        self.speed = float(config["playback_speed"])
+        if not np.isfinite(self.speed) or self.speed <= 0:
+            raise ValueError("playback_speed must be finite and positive.")
         self.viewer_options = config["viewer"]
         self._camera_target_id = self.model.body("trunk").id
         self._camera_lookat_z = None
@@ -78,22 +84,23 @@ class MujocoSim:
 
         self._step_prepared = False
 
+    def _configure_view(self, cam, opt):
+        self._camera_lookat_z = float(self.data.xpos[self._camera_target_id, 2])
+        flags = opt.flags
+        flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = self.viewer_options["contact_forces"]
+        flags[mujoco.mjtVisFlag.mjVIS_PERTFORCE] = self.viewer_options["perturb_forces"]
+        flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = self.viewer_options["contact_points"]
+        flags[mujoco.mjtVisFlag.mjVIS_CONTACTSPLIT] = self.viewer_options["split_contact_forces"]
+        cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+        cam.lookat[:] = self.data.xpos[self._camera_target_id]
+        cam.distance = 2.5
+        cam.azimuth = 135.0
+        cam.elevation = -20.0
+
     def open_viewer(self):
         self.viewer = mujoco.viewer.launch_passive(self.model, self.data)
-        self._camera_lookat_z = float(self.data.xpos[self._camera_target_id, 2])
-
         with self.viewer.lock():
-            # Set the initial values once so the viewer's hotkeys keep working.
-            flags = self.viewer.opt.flags
-            flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = self.viewer_options["contact_forces"]
-            flags[mujoco.mjtVisFlag.mjVIS_PERTFORCE] = self.viewer_options["perturb_forces"]
-            flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = self.viewer_options["contact_points"]
-            flags[mujoco.mjtVisFlag.mjVIS_CONTACTSPLIT] = self.viewer_options["split_contact_forces"]
-            self.viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
-            self.viewer.cam.lookat[:] = self.data.xpos[self._camera_target_id]
-            self.viewer.cam.distance = 2.5
-            self.viewer.cam.azimuth = 135.0
-            self.viewer.cam.elevation = -20.0
+            self._configure_view(self.viewer.cam, self.viewer.opt)
 
         self._wall_start = time.perf_counter()
         self._sim_start = float(self.data.time)
@@ -102,7 +109,18 @@ class MujocoSim:
     def is_running(self):
         return self.viewer is None or self.viewer.is_running()
 
-    def render(self):
+    def start_recording(self, path):
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError("MP4 recording requires ffmpeg on PATH.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.video = VideoRecorder(self.model, ffmpeg, path)
+        self._configure_view(self.video.cam, self.video.opt)
+
+    def render(self, step):
+        if self.video is not None:
+            self.video.cam.lookat[:2] = self.data.xpos[self._camera_target_id, :2]
+            self.video.capture(self.data, step * self.dt / self.speed)
         if self.viewer is None or self.data.time < self._next_render:
             return
 
@@ -111,11 +129,11 @@ class MujocoSim:
             self.viewer.cam.lookat[2] = self._camera_lookat_z
 
         self.viewer.sync()
-        self._next_render = float(self.data.time) + 1.0 / 60.0
+        self._next_render = float(self.data.time) + self.speed / 60.0
 
         sim_elapsed = self.data.time - self._sim_start
         wall_elapsed = time.perf_counter() - self._wall_start
-        delay = sim_elapsed - wall_elapsed
+        delay = sim_elapsed / self.speed - wall_elapsed
 
         if delay > 0:
             time.sleep(delay)
@@ -134,3 +152,42 @@ class MujocoSim:
                 pass
             finally:
                 self.viewer = None
+        if self.video is not None:
+            self.video.close()
+            self.video = None
+
+
+class VideoRecorder:
+    """Stream frames on the simulation clock, independent of viewer refresh rate."""
+
+    fps = 30
+
+    def __init__(self, model, ffmpeg, path):
+        width, height = 1280, 720
+        model.vis.global_.offwidth = width
+        model.vis.global_.offheight = height
+        self.cam = mujoco.MjvCamera()
+        self.opt = mujoco.MjvOption()
+        self.frames = 0
+        self.renderer = mujoco.Renderer(model, height, width)
+        self.encoder = subprocess.Popen([
+            ffmpeg, "-loglevel", "error", "-n", "-f", "rawvideo", "-pix_fmt", "rgb24",
+            "-s", f"{width}x{height}", "-r", str(self.fps), "-i", "pipe:0",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(path),
+        ], stdin=subprocess.PIPE)
+
+    def capture(self, data, elapsed):
+        # Sample the half-open interval [0, elapsed), including the initial pose.
+        while self.frames < elapsed * self.fps - 1e-9:
+            self.renderer.update_scene(data, camera=self.cam, scene_option=self.opt)
+            self.encoder.stdin.write(self.renderer.render().tobytes())
+            self.frames += 1
+
+    def close(self):
+        try:
+            self.encoder.stdin.close()
+        finally:
+            status = self.encoder.wait()
+            self.renderer.close()
+        if status:
+            raise RuntimeError(f"FFmpeg exited with status {status}.")
